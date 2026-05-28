@@ -3,6 +3,9 @@
     "settings": {
       "enabled": {
         "name": "Enabled"
+      },
+      "customTexture": {
+        "name": "Custom cape texture"
       }
     }
   }

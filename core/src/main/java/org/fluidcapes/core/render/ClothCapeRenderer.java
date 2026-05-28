@@ -1,11 +1,11 @@
 package org.fluidcapes.core.render;
 
 import net.labymod.api.Laby;
-import net.labymod.api.Textures;
 import net.labymod.api.client.gfx.pipeline.renderer.mesh.MeshRenderer;
 import net.labymod.api.client.gfx.shader.ShaderTextures;
 import net.labymod.api.client.render.matrix.Stack;
 import net.labymod.api.client.render.model.compiler.VertexCompiler;
+import net.labymod.api.client.resources.ResourceLocation;
 import net.labymod.api.laby3d.Laby3D;
 import net.labymod.api.laby3d.pipeline.RenderStates;
 import net.labymod.api.laby3d.vertex.VertexDescriptions;
@@ -18,13 +18,13 @@ import org.joml.Vector3f;
 final class ClothCapeRenderer {
 
   private static final int OVERLAY_COORDS = 655360;
-  private static final float RED = 0.68F;
-  private static final float GREEN = 0.72F;
-  private static final float BLUE = 0.78F;
+  private static final float RED = 1.0F;
+  private static final float GREEN = 1.0F;
+  private static final float BLUE = 1.0F;
   private static final float ALPHA = 1.0F;
   private static final float THICKNESS = 0.03F;
 
-  void render(Stack stack, ClothCapeSimulation simulation, int lightCoords) {
+  void render(Stack stack, ClothCapeSimulation simulation, ResourceLocation texture, int lightCoords) {
     Laby3D laby3D = Laby.references().laby3D();
     BufferBuilder buffer = laby3D.begin(DrawingMode.QUADS, VertexDescriptions.MODEL);
     stack.push();
@@ -43,23 +43,23 @@ final class ClothCapeRenderer {
         ClothParticle bottomRight = simulation.particle(column + 1, row + 1);
         ClothParticle bottomLeft = simulation.particle(column, row + 1);
         Vector3f normal = this.normal(topLeft, bottomLeft, bottomRight);
-        this.emit(buffer, pose, normalMatrix, topLeft, this.normalAt(vertexNormals, column, row), this.u(column), this.v(row), normal, 1.0F, lightCoords);
-        this.emit(buffer, pose, normalMatrix, bottomLeft, this.normalAt(vertexNormals, column, row + 1), this.u(column), this.v(row + 1), normal, 1.0F, lightCoords);
+        this.emit(buffer, pose, normalMatrix, topLeft, this.normalAt(vertexNormals, column, row), this.backU(column), this.faceV(row), normal, 1.0F, lightCoords);
+        this.emit(buffer, pose, normalMatrix, bottomLeft, this.normalAt(vertexNormals, column, row + 1), this.backU(column), this.faceV(row + 1), normal, 1.0F, lightCoords);
         this.emit(
-            buffer, pose, normalMatrix, bottomRight, this.normalAt(vertexNormals, column + 1, row + 1), this.u(column + 1), this.v(row + 1), normal, 1.0F, lightCoords);
-        this.emit(buffer, pose, normalMatrix, topRight, this.normalAt(vertexNormals, column + 1, row), this.u(column + 1), this.v(row), normal, 1.0F, lightCoords);
+            buffer, pose, normalMatrix, bottomRight, this.normalAt(vertexNormals, column + 1, row + 1), this.backU(column + 1), this.faceV(row + 1), normal, 1.0F, lightCoords);
+        this.emit(buffer, pose, normalMatrix, topRight, this.normalAt(vertexNormals, column + 1, row), this.backU(column + 1), this.faceV(row), normal, 1.0F, lightCoords);
 
         Vector3f backNormal = new Vector3f(normal).negate();
-        this.emit(buffer, pose, normalMatrix, topRight, this.normalAt(vertexNormals, column + 1, row), this.u(column + 1), this.v(row), backNormal, -1.0F, lightCoords);
+        this.emit(buffer, pose, normalMatrix, topRight, this.normalAt(vertexNormals, column + 1, row), this.frontU(column + 1), this.faceV(row), backNormal, -1.0F, lightCoords);
         this.emit(
-            buffer, pose, normalMatrix, bottomRight, this.normalAt(vertexNormals, column + 1, row + 1), this.u(column + 1), this.v(row + 1), backNormal, -1.0F, lightCoords);
-        this.emit(buffer, pose, normalMatrix, bottomLeft, this.normalAt(vertexNormals, column, row + 1), this.u(column), this.v(row + 1), backNormal, -1.0F, lightCoords);
-        this.emit(buffer, pose, normalMatrix, topLeft, this.normalAt(vertexNormals, column, row), this.u(column), this.v(row), backNormal, -1.0F, lightCoords);
+            buffer, pose, normalMatrix, bottomRight, this.normalAt(vertexNormals, column + 1, row + 1), this.frontU(column + 1), this.faceV(row + 1), backNormal, -1.0F, lightCoords);
+        this.emit(buffer, pose, normalMatrix, bottomLeft, this.normalAt(vertexNormals, column, row + 1), this.frontU(column), this.faceV(row + 1), backNormal, -1.0F, lightCoords);
+        this.emit(buffer, pose, normalMatrix, topLeft, this.normalAt(vertexNormals, column, row), this.frontU(column), this.faceV(row), backNormal, -1.0F, lightCoords);
       }
     }
 
     this.emitEdges(buffer, pose, normalMatrix, simulation, vertexNormals, lightCoords);
-    ShaderTextures.setShaderTexture(0, Textures.WHITE);
+    ShaderTextures.setShaderTexture(0, texture);
     laby3D.setupOverlayAndLightingTextures();
     MeshRenderer.drawImmediate(buffer.build(), RenderStates.TRANSLUCENT_EMOTES);
   }
@@ -113,7 +113,9 @@ final class ClothCapeRenderer {
       int lightCoords
   ) {
     for (int row = 0; row < ClothCapeSimulation.ROWS - 1; row++) {
-      this.emitEdge(buffer, pose, normalMatrix, simulation, vertexNormals, 0, row + 1, 0, row, lightCoords);
+      float leftU = 0.5F / 64.0F;
+      this.emitEdge(buffer, pose, normalMatrix, simulation, vertexNormals, 0, row + 1, 0, row, leftU, this.faceV(row + 1), leftU, this.faceV(row), lightCoords);
+      float rightU = 11.5F / 64.0F;
       this.emitEdge(
           buffer,
           pose,
@@ -124,6 +126,44 @@ final class ClothCapeRenderer {
           row,
           ClothCapeSimulation.COLUMNS - 1,
           row + 1,
+          rightU,
+          this.faceV(row),
+          rightU,
+          this.faceV(row + 1),
+          lightCoords);
+    }
+
+    float edgeV = 0.5F / 32.0F;
+    for (int column = 0; column < ClothCapeSimulation.COLUMNS - 1; column++) {
+      this.emitEdge(
+          buffer,
+          pose,
+          normalMatrix,
+          simulation,
+          vertexNormals,
+          column,
+          0,
+          column + 1,
+          0,
+          this.topU(column),
+          edgeV,
+          this.topU(column + 1),
+          edgeV,
+          lightCoords);
+      this.emitEdge(
+          buffer,
+          pose,
+          normalMatrix,
+          simulation,
+          vertexNormals,
+          column + 1,
+          ClothCapeSimulation.ROWS - 1,
+          column,
+          ClothCapeSimulation.ROWS - 1,
+          this.bottomU(column + 1),
+          edgeV,
+          this.bottomU(column),
+          edgeV,
           lightCoords);
     }
   }
@@ -138,6 +178,10 @@ final class ClothCapeRenderer {
       int rowA,
       int columnB,
       int rowB,
+      float uA,
+      float vA,
+      float uB,
+      float vB,
       int lightCoords
   ) {
     ClothParticle a = simulation.particle(columnA, rowA);
@@ -145,10 +189,10 @@ final class ClothCapeRenderer {
     Vector3f normalA = this.normalAt(vertexNormals, columnA, rowA);
     Vector3f normalB = this.normalAt(vertexNormals, columnB, rowB);
     Vector3f sideNormal = this.sideNormal(a, b, normalA);
-    this.emit(buffer, pose, normalMatrix, a, normalA, this.u(columnA), this.v(rowA), sideNormal, 1.0F, lightCoords);
-    this.emit(buffer, pose, normalMatrix, b, normalB, this.u(columnB), this.v(rowB), sideNormal, 1.0F, lightCoords);
-    this.emit(buffer, pose, normalMatrix, b, normalB, this.u(columnB), this.v(rowB), sideNormal, -1.0F, lightCoords);
-    this.emit(buffer, pose, normalMatrix, a, normalA, this.u(columnA), this.v(rowA), sideNormal, -1.0F, lightCoords);
+    this.emit(buffer, pose, normalMatrix, a, normalA, uA, vA, sideNormal, 1.0F, lightCoords);
+    this.emit(buffer, pose, normalMatrix, b, normalB, uB, vB, sideNormal, 1.0F, lightCoords);
+    this.emit(buffer, pose, normalMatrix, b, normalB, uB, vB, sideNormal, -1.0F, lightCoords);
+    this.emit(buffer, pose, normalMatrix, a, normalA, uA, vA, sideNormal, -1.0F, lightCoords);
   }
 
   private Vector3f[] vertexNormals(ClothCapeSimulation simulation) {
@@ -203,12 +247,24 @@ final class ClothCapeRenderer {
     return ab.normalize();
   }
 
-  private float u(int column) {
-    return column / (float)(ClothCapeSimulation.COLUMNS - 1);
+  private float frontU(int column) {
+    return (1.0F + column / (float)(ClothCapeSimulation.COLUMNS - 1) * 10.0F) / 64.0F;
   }
 
-  private float v(int row) {
-    return row / (float)(ClothCapeSimulation.ROWS - 1);
+  private float backU(int column) {
+    return (12.0F + column / (float)(ClothCapeSimulation.COLUMNS - 1) * 10.0F) / 64.0F;
+  }
+
+  private float topU(int column) {
+    return this.frontU(column);
+  }
+
+  private float bottomU(int column) {
+    return (11.0F + column / (float)(ClothCapeSimulation.COLUMNS - 1) * 10.0F) / 64.0F;
+  }
+
+  private float faceV(int row) {
+    return (1.0F + row / (float)(ClothCapeSimulation.ROWS - 1) * 16.0F) / 32.0F;
   }
 
   private int index(int column, int row) {

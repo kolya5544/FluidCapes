@@ -7,6 +7,7 @@ import java.util.UUID;
 import net.labymod.api.Laby;
 import net.labymod.api.client.entity.player.Player;
 import net.labymod.api.client.entity.player.PlayerClothes;
+import net.labymod.api.client.resources.ResourceLocation;
 import net.labymod.api.event.Phase;
 import net.labymod.api.event.Subscribe;
 import net.labymod.api.event.client.render.model.entity.player.PlayerCapeRenderEvent;
@@ -32,9 +33,14 @@ public class ClothCapeRenderListener {
 
     float partialTicks = Laby.labyAPI().minecraft().getPartialTicks();
     UUID uniqueId = event.player().getUniqueId();
+    ResourceLocation texture = this.textureFor(event.player());
+    if (texture == null) {
+      return;
+    }
+
     ClothCapeSimulation simulation = this.simulations.computeIfAbsent(uniqueId, id -> new ClothCapeSimulation());
     simulation.update(event.player(), partialTicks);
-    this.renderer.render(event.stack(), simulation, this.lightCoords.getOrDefault(uniqueId, 15728880));
+    this.renderer.render(event.stack(), simulation, texture, this.lightCoords.getOrDefault(uniqueId, 15728880));
     event.setCancelled(true);
     this.cleanupStaleSimulations();
   }
@@ -55,7 +61,30 @@ public class ClothCapeRenderListener {
         && !player.isInvisible()
         && !player.isWearingElytra()
         && player.isShownModelPart(PlayerClothes.CAPE)
-        && player.getCloakTexture() != null;
+        && this.textureFor(player) != null;
+  }
+
+  private ResourceLocation textureFor(Player player) {
+    ResourceLocation customTexture = this.customTexture();
+    return customTexture == null ? player.getCloakTexture() : customTexture;
+  }
+
+  private ResourceLocation customTexture() {
+    String value = this.addon.configuration().customTexture().get();
+    if (value == null) {
+      return null;
+    }
+
+    String trimmed = value.trim();
+    if (trimmed.isEmpty()) {
+      return null;
+    }
+
+    try {
+      return ResourceLocation.parse(trimmed);
+    } catch (RuntimeException exception) {
+      return null;
+    }
   }
 
   private void cleanupStaleSimulations() {
