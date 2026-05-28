@@ -23,8 +23,11 @@ final class ClothCapeSimulation {
   private static final int CONSTRAINT_ITERATIONS = 8;
   private static final float TELEPORT_DISTANCE_SQUARED = 16.0F;
   private static final float MAX_FRAME_DISPLACEMENT = 0.11F;
-  private static final float MAX_REST_OFFSET = 0.85F;
+  private static final float MAX_REST_OFFSET = 1.05F;
   private static final float RUNAWAY_DISTANCE_SQUARED = 9.0F;
+  private static final float SELF_COLLISION_DISTANCE = 0.045F;
+  private static final int SELF_COLLISION_ROW_GAP = 5;
+  private static final float BODY_COLLISION_MARGIN = 0.025F;
 
   private final ClothParticle[] particles = new ClothParticle[COLUMNS * ROWS];
   private double lastPlayerX;
@@ -71,6 +74,9 @@ final class ClothCapeSimulation {
         this.satisfyConstraints();
       }
 
+      this.stabilizeTailDirection();
+      this.resolveSelfCollisions();
+      this.resolvePlayerCollisions(player, partialTicks);
       this.resolveCollisions(playerX, playerY, playerZ, yaw);
       this.constrainToRestPose();
       this.pinTopRow();
@@ -165,6 +171,7 @@ final class ClothCapeSimulation {
 
   private void integrate(double playerX, double playerY, double playerZ, float yaw, float step) {
     float motionX = (float)(playerX - this.lastPlayerX);
+    float motionY = MathHelper.clamp((float)(playerY - this.lastPlayerY), -0.07F, 0.07F);
     float motionZ = (float)(playerZ - this.lastPlayerZ);
     float yawRadians = (float)Math.toRadians(yaw);
     float sin = MathHelper.sin(yawRadians);
@@ -179,6 +186,8 @@ final class ClothCapeSimulation {
       float rowProgress = row / (float)(ROWS - 1);
       float inertia = rowProgress * rowProgress;
       float accelX = (localSideMotion * 2.0F * inertia - yawMotion * 0.08F * rowProgress) * stepScale;
+      float verticalStrength = motionY < 0.0F ? 0.72F : 0.24F;
+      float verticalInertia = -motionY * verticalStrength * inertia * stepScale;
       float accelZ = localForwardMotion * 1.7F * inertia * stepScale;
       for (int column = 0; column < COLUMNS; column++) {
         ClothParticle particle = this.particle(column, row);
@@ -194,9 +203,163 @@ final class ClothCapeSimulation {
         particle.prevY = particle.y;
         particle.prevZ = particle.z;
         particle.x += this.clampDisplacement(velocityX + accelX + (rest.x - particle.x) * 0.012F);
-        particle.y += this.clampDisplacement(velocityY + accelY + (rest.y - particle.y) * 0.006F);
+        particle.y += this.clampDisplacement(velocityY + accelY + verticalInertia + (rest.y - particle.y) * 0.006F);
         particle.z += this.clampDisplacement(velocityZ + accelZ + (rest.z - particle.z) * 0.018F);
       }
+    }
+  }
+
+  private void resolveSelfCollisions() {
+    float minimumDistanceSquared = SELF_COLLISION_DISTANCE * SELF_COLLISION_DISTANCE;
+    for (int column = 0; column < COLUMNS; column++) {
+      for (int rowA = 1; rowA < ROWS - SELF_COLLISION_ROW_GAP; rowA++) {
+        ClothParticle a = this.particle(column, rowA);
+        for (int rowB = rowA + SELF_COLLISION_ROW_GAP; rowB < ROWS; rowB++) {
+          ClothParticle b = this.particle(column, rowB);
+          float dx = b.x - a.x;
+          float dy = b.y - a.y;
+          float dz = b.z - a.z;
+          float distanceSquared = dx * dx + dy * dy + dz * dz;
+          if (distanceSquared >= minimumDistanceSquared) {
+            continue;
+          }
+
+          float distance = (float)Math.sqrt(Math.max(distanceSquared, 1.0E-6F));
+          if (distanceSquared < 1.0E-6F) {
+            dz = rowA % 2 == 0 ? SELF_COLLISION_DISTANCE : -SELF_COLLISION_DISTANCE;
+            dx = 0.0F;
+            dy = 0.0F;
+            distance = SELF_COLLISION_DISTANCE * 0.5F;
+          }
+
+          float push = (SELF_COLLISION_DISTANCE - distance) / distance * 0.5F;
+          float pushX = dx * push;
+          float pushY = dy * push;
+          float pushZ = dz * push;
+          if (!a.pinned) {
+            a.x -= pushX;
+            a.y -= pushY;
+            a.z -= pushZ;
+            a.prevX = MathHelper.lerp(a.prevX, a.x, 0.25F);
+            a.prevY = MathHelper.lerp(a.prevY, a.y, 0.25F);
+            a.prevZ = MathHelper.lerp(a.prevZ, a.z, 0.25F);
+          }
+
+          b.x += pushX;
+          b.y += pushY;
+          b.z += pushZ;
+          b.prevX = MathHelper.lerp(b.prevX, b.x, 0.25F);
+          b.prevY = MathHelper.lerp(b.prevY, b.y, 0.25F);
+          b.prevZ = MathHelper.lerp(b.prevZ, b.z, 0.25F);
+        }
+      }
+    }
+  }
+
+  private void stabilizeTailDirection() {
+    int firstTailRow = Math.max(2, ROWS - 12);
+    for (int row = firstTailRow; row < ROWS; row++) {
+      float influence = (row - firstTailRow) / (float)(ROWS - firstTailRow - 1);
+      for (int column = 0; column < COLUMNS; column++) {
+        ClothParticle tail = this.particle(column, row);
+        ClothParticle parent = this.particle(column, row - 1);
+        ClothParticle grandParent = this.particle(column, row - 2);
+
+        float expectedX = parent.x + (parent.x - grandParent.x);
+        float expectedY = parent.y + (parent.y - grandParent.y);
+        float expectedZ = parent.z + (parent.z - grandParent.z);
+        float blend = 0.28F + influence * 0.34F;
+        tail.x = MathHelper.lerp(tail.x, expectedX, blend);
+        tail.y = MathHelper.lerp(tail.y, expectedY, blend * 0.75F);
+        tail.z = MathHelper.lerp(tail.z, expectedZ, blend);
+        tail.prevX = MathHelper.lerp(tail.prevX, tail.x, 0.16F);
+        tail.prevY = MathHelper.lerp(tail.prevY, tail.y, 0.12F);
+        tail.prevZ = MathHelper.lerp(tail.prevZ, tail.z, 0.16F);
+      }
+    }
+  }
+
+  private void resolvePlayerCollisions(Player player, float partialTicks) {
+    BodyCollision[] collisions = this.playerCollisions(player, partialTicks);
+    for (ClothParticle particle : this.particles) {
+      if (particle.pinned) {
+        continue;
+      }
+
+      Vector3f playerLocal = this.capeToPlayerLocal(particle.x, particle.y, particle.z);
+      boolean changed = false;
+      for (BodyCollision collision : collisions) {
+        changed |= collision.projectOut(playerLocal);
+      }
+
+      if (changed) {
+        Vector3f local = this.playerLocalToCape(playerLocal.x, playerLocal.y, playerLocal.z);
+        particle.x = local.x;
+        particle.y = local.y;
+        particle.z = local.z;
+        particle.prevX = MathHelper.lerp(particle.prevX, particle.x, 0.42F);
+        particle.prevY = MathHelper.lerp(particle.prevY, particle.y, 0.42F);
+        particle.prevZ = MathHelper.lerp(particle.prevZ, particle.z, 0.42F);
+      }
+    }
+  }
+
+  private BodyCollision[] playerCollisions(Player player, float partialTicks) {
+    float walkSpeed = MathHelper.clamp(player.getWalkingSpeed(partialTicks), 0.0F, 1.0F);
+    float walkPhase = player.getMovementFactor(partialTicks) * 0.6662F;
+    float armSwing = MathHelper.cos(walkPhase) * 0.55F * walkSpeed;
+    float legSwing = MathHelper.cos(walkPhase) * 0.65F * walkSpeed;
+    float slimInset = player.isSlim() ? 0.03125F : 0.0F;
+
+    return new BodyCollision[] {
+        new BodyCollision(0.0F, 0.39F, 0.0F, 0.265F, 0.405F, 0.12F, 0.0F),
+        new BodyCollision(-0.365F + slimInset, 0.39F, 0.0F, 0.115F - slimInset * 0.5F, 0.39F, 0.1F, -armSwing),
+        new BodyCollision(0.365F - slimInset, 0.39F, 0.0F, 0.115F - slimInset * 0.5F, 0.39F, 0.1F, armSwing),
+        new BodyCollision(-0.125F, 0.9F, 0.0F, 0.13F, 0.43F, 0.11F, legSwing),
+        new BodyCollision(0.125F, 0.9F, 0.0F, 0.13F, 0.43F, 0.11F, -legSwing)
+    };
+  }
+
+  private static final class BodyCollision {
+    private final float centerX;
+    private final float centerY;
+    private final float centerZ;
+    private final float halfX;
+    private final float halfY;
+    private final float halfZ;
+    private final float rotationX;
+
+    private BodyCollision(float centerX, float centerY, float centerZ, float halfX, float halfY, float halfZ, float rotationX) {
+      this.centerX = centerX;
+      this.centerY = centerY;
+      this.centerZ = centerZ;
+      this.halfX = halfX + BODY_COLLISION_MARGIN;
+      this.halfY = halfY + BODY_COLLISION_MARGIN;
+      this.halfZ = halfZ + BODY_COLLISION_MARGIN;
+      this.rotationX = rotationX;
+    }
+
+    private boolean projectOut(Vector3f point) {
+      float localX = point.x - this.centerX;
+      float localY = point.y - this.centerY;
+      float localZ = point.z - this.centerZ;
+      float sin = MathHelper.sin(-this.rotationX);
+      float cos = MathHelper.cos(-this.rotationX);
+      float boxY = localY * cos - localZ * sin;
+      float boxZ = localY * sin + localZ * cos;
+
+      if (localX < -this.halfX || localX > this.halfX || boxY < -this.halfY || boxY > this.halfY || boxZ < -this.halfZ || boxZ > this.halfZ) {
+        return false;
+      }
+
+      boxZ = this.halfZ;
+
+      sin = MathHelper.sin(this.rotationX);
+      cos = MathHelper.cos(this.rotationX);
+      point.x = this.centerX + localX;
+      point.y = this.centerY + boxY * cos - boxZ * sin;
+      point.z = this.centerZ + boxY * sin + boxZ * cos;
+      return true;
     }
   }
 

@@ -22,7 +22,7 @@ final class ClothCapeRenderer {
   private static final float GREEN = 0.72F;
   private static final float BLUE = 0.78F;
   private static final float ALPHA = 1.0F;
-  private static final float THICKNESS = 0.018F;
+  private static final float THICKNESS = 0.03F;
 
   void render(Stack stack, ClothCapeSimulation simulation, int lightCoords) {
     Laby3D laby3D = Laby.references().laby3D();
@@ -112,21 +112,6 @@ final class ClothCapeRenderer {
       Vector3f[] vertexNormals,
       int lightCoords
   ) {
-    for (int column = 0; column < ClothCapeSimulation.COLUMNS - 1; column++) {
-      this.emitEdge(buffer, pose, normalMatrix, simulation, vertexNormals, column, 0, column + 1, 0, lightCoords);
-      this.emitEdge(
-          buffer,
-          pose,
-          normalMatrix,
-          simulation,
-          vertexNormals,
-          column + 1,
-          ClothCapeSimulation.ROWS - 1,
-          column,
-          ClothCapeSimulation.ROWS - 1,
-          lightCoords);
-    }
-
     for (int row = 0; row < ClothCapeSimulation.ROWS - 1; row++) {
       this.emitEdge(buffer, pose, normalMatrix, simulation, vertexNormals, 0, row + 1, 0, row, lightCoords);
       this.emitEdge(
