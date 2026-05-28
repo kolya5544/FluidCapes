@@ -18,6 +18,7 @@ public class ClothCapeRenderListener {
   private final FluidCapesAddon addon;
   private final ClothCapeRenderer renderer = new ClothCapeRenderer();
   private final Map<UUID, ClothCapeSimulation> simulations = new HashMap<>();
+  private final Map<UUID, Integer> lightCoords = new HashMap<>();
 
   public ClothCapeRenderListener(FluidCapesAddon addon) {
     this.addon = addon;
@@ -25,22 +26,28 @@ public class ClothCapeRenderListener {
 
   @Subscribe
   public void onCapeRender(PlayerCapeRenderEvent event) {
-    if (event.phase() == Phase.PRE && this.shouldReplaceCape(event.player())) {
-      event.setCancelled(true);
-    }
-  }
-
-  @Subscribe
-  public void onPlayerModelRender(PlayerModelRenderEvent event) {
-    if (event.phase() != Phase.POST || event.type() != PlayerModelRenderEvent.Type.PLAYER || !this.shouldReplaceCape(event.player())) {
+    if (event.phase() != Phase.PRE || !this.shouldReplaceCape(event.player())) {
       return;
     }
 
     float partialTicks = Laby.labyAPI().minecraft().getPartialTicks();
-    ClothCapeSimulation simulation = this.simulations.computeIfAbsent(event.player().getUniqueId(), id -> new ClothCapeSimulation());
+    UUID uniqueId = event.player().getUniqueId();
+    ClothCapeSimulation simulation = this.simulations.computeIfAbsent(uniqueId, id -> new ClothCapeSimulation());
     simulation.update(event.player(), partialTicks);
-    this.renderer.render(event.stack(), simulation, event.getLightCoords());
+    this.renderer.render(event.stack(), simulation, this.lightCoords.getOrDefault(uniqueId, 15728880));
+    event.setCancelled(true);
     this.cleanupStaleSimulations();
+  }
+
+  @Subscribe
+  public void onPlayerModelRender(PlayerModelRenderEvent event) {
+    if (event.type() != PlayerModelRenderEvent.Type.PLAYER) {
+      return;
+    }
+
+    if (event.phase() == Phase.PRE) {
+      this.lightCoords.put(event.player().getUniqueId(), event.getLightCoords());
+    }
   }
 
   private boolean shouldReplaceCape(Player player) {
@@ -61,6 +68,7 @@ public class ClothCapeRenderListener {
       UUID uniqueId = iterator.next();
       if (Laby.labyAPI().minecraft().clientWorld().getPlayer(uniqueId).isEmpty()) {
         iterator.remove();
+        this.lightCoords.remove(uniqueId);
       }
     }
   }

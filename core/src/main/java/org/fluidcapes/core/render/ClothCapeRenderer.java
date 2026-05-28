@@ -31,7 +31,6 @@ final class ClothCapeRenderer {
     stack.rotate(180.0F, 0.0F, 1.0F, 0.0F);
     stack.translate(0.0F, 0.0F, -0.125F);
     stack.rotate(-12.0F, 1.0F, 0.0F, 0.0F);
-    stack.translate(0.0F, 1.0F, 0.0F);
     Matrix4f pose = new Matrix4f(stack.getProvider().getPose());
     Matrix3f normalMatrix = new Matrix3f(stack.getProvider().getNormal());
     stack.pop();
@@ -80,10 +79,10 @@ final class ClothCapeRenderer {
     float offset = THICKNESS * 0.5F * shellSide;
     Vector3f position = new Vector3f(
         particle.x + vertexNormal.x * offset,
-        particle.y + vertexNormal.y * offset,
+        -particle.y - vertexNormal.y * offset,
         particle.z + vertexNormal.z * offset);
     Vector3f transformedPosition = new Vector3f();
-    Vector3f transformedNormal = new Vector3f(normal);
+    Vector3f transformedNormal = new Vector3f(normal.x, -normal.y, normal.z);
     pose.transformPosition(position, transformedPosition);
     normalMatrix.transform(transformedNormal).normalize();
     VertexCompiler.DEFAULT

@@ -15,7 +15,7 @@ final class ClothCapeSimulation {
   static final int ROWS = 49;
 
   private static final float WIDTH = 10.0F / 16.0F;
-  private static final float LENGTH = 18.0F / 16.0F;
+  private static final float LENGTH = 16.0F / 16.0F;
   private static final float TIME_STEP = 1.0F / 60.0F;
   private static final float DAMPING = 0.78F;
   private static final float GRAVITY = -0.26F;
@@ -23,6 +23,8 @@ final class ClothCapeSimulation {
   private static final int CONSTRAINT_ITERATIONS = 8;
   private static final float TELEPORT_DISTANCE_SQUARED = 16.0F;
   private static final float MAX_FRAME_DISPLACEMENT = 0.11F;
+  private static final float MAX_REST_OFFSET = 0.85F;
+  private static final float RUNAWAY_DISTANCE_SQUARED = 9.0F;
 
   private final ClothParticle[] particles = new ClothParticle[COLUMNS * ROWS];
   private double lastPlayerX;
@@ -69,7 +71,8 @@ final class ClothCapeSimulation {
         this.satisfyConstraints();
       }
 
-      this.resolveCollisions(player, playerX, playerY, playerZ, yaw);
+      this.resolveCollisions(playerX, playerY, playerZ, yaw);
+      this.constrainToRestPose();
       this.pinTopRow();
     }
 
@@ -91,13 +94,48 @@ final class ClothCapeSimulation {
       return true;
     }
 
-    for (ClothParticle particle : this.particles) {
-      if (!Float.isFinite(particle.x) || !Float.isFinite(particle.y) || !Float.isFinite(particle.z)) {
-        return true;
+    for (int row = 0; row < ROWS; row++) {
+      for (int column = 0; column < COLUMNS; column++) {
+        ClothParticle particle = this.particle(column, row);
+        if (!Float.isFinite(particle.x) || !Float.isFinite(particle.y) || !Float.isFinite(particle.z)) {
+          return true;
+        }
+
+        Vector3f rest = this.restPosition(column, row);
+        float restDx = particle.x - rest.x;
+        float restDy = particle.y - rest.y;
+        float restDz = particle.z - rest.z;
+        if (restDx * restDx + restDy * restDy + restDz * restDz > RUNAWAY_DISTANCE_SQUARED) {
+          return true;
+        }
       }
     }
 
     return Math.abs(MathHelper.wrapDegrees(yaw - this.previousYaw)) > 120.0F;
+  }
+
+  private void constrainToRestPose() {
+    for (int row = 1; row < ROWS; row++) {
+      for (int column = 0; column < COLUMNS; column++) {
+        ClothParticle particle = this.particle(column, row);
+        Vector3f rest = this.restPosition(column, row);
+        float dx = particle.x - rest.x;
+        float dy = particle.y - rest.y;
+        float dz = particle.z - rest.z;
+        float distanceSquared = dx * dx + dy * dy + dz * dz;
+        if (distanceSquared <= MAX_REST_OFFSET * MAX_REST_OFFSET) {
+          continue;
+        }
+
+        float scale = MAX_REST_OFFSET / (float)Math.sqrt(distanceSquared);
+        particle.x = rest.x + dx * scale;
+        particle.y = rest.y + dy * scale;
+        particle.z = rest.z + dz * scale;
+        particle.prevX = MathHelper.lerp(particle.prevX, particle.x, 0.35F);
+        particle.prevY = MathHelper.lerp(particle.prevY, particle.y, 0.35F);
+        particle.prevZ = MathHelper.lerp(particle.prevZ, particle.z, 0.35F);
+      }
+    }
   }
 
   private void reset(double playerX, double playerY, double playerZ, float yaw) {
@@ -135,27 +173,29 @@ final class ClothCapeSimulation {
     float localForwardMotion = motionX * sin - motionZ * cos;
     float yawMotion = MathHelper.wrapDegrees(yaw - this.previousYaw) / 180.0F;
     float stepScale = Math.min(step / TIME_STEP, 2.0F);
-    float accelX = (localSideMotion * 5.5F - yawMotion * 0.14F) * stepScale;
     float accelY = GRAVITY * step * step;
-    float accelZ = (-localForwardMotion * 6.5F - 0.006F) * stepScale;
 
     for (int row = 0; row < ROWS; row++) {
+      float rowProgress = row / (float)(ROWS - 1);
+      float inertia = rowProgress * rowProgress;
+      float accelX = (localSideMotion * 2.0F * inertia - yawMotion * 0.08F * rowProgress) * stepScale;
+      float accelZ = localForwardMotion * 1.7F * inertia * stepScale;
       for (int column = 0; column < COLUMNS; column++) {
         ClothParticle particle = this.particle(column, row);
-      if (particle.pinned) {
-        continue;
-      }
+        if (particle.pinned) {
+          continue;
+        }
 
         Vector3f rest = this.restPosition(column, row);
-      float velocityX = (particle.x - particle.prevX) * DAMPING;
-      float velocityY = (particle.y - particle.prevY) * DAMPING;
-      float velocityZ = (particle.z - particle.prevZ) * DAMPING;
-      particle.prevX = particle.x;
-      particle.prevY = particle.y;
-      particle.prevZ = particle.z;
+        float velocityX = (particle.x - particle.prevX) * DAMPING;
+        float velocityY = (particle.y - particle.prevY) * DAMPING;
+        float velocityZ = (particle.z - particle.prevZ) * DAMPING;
+        particle.prevX = particle.x;
+        particle.prevY = particle.y;
+        particle.prevZ = particle.z;
         particle.x += this.clampDisplacement(velocityX + accelX + (rest.x - particle.x) * 0.012F);
         particle.y += this.clampDisplacement(velocityY + accelY + (rest.y - particle.y) * 0.006F);
-        particle.z += this.clampDisplacement(velocityZ + accelZ + (rest.z - particle.z) * 0.02F);
+        particle.z += this.clampDisplacement(velocityZ + accelZ + (rest.z - particle.z) * 0.018F);
       }
     }
   }
@@ -226,13 +266,12 @@ final class ClothCapeSimulation {
     }
   }
 
-  private void resolveCollisions(Player player, double playerX, double playerY, double playerZ, float yaw) {
+  private void resolveCollisions(double playerX, double playerY, double playerZ, float yaw) {
     ClientWorld world = Laby.labyAPI().minecraft().clientWorld();
     if (world == null) {
       return;
     }
 
-    AxisAlignedBoundingBox bodyBox = player.axisAlignedBoundingBox().inflate(0.05);
     AxisAlignedBoundingBox clothBounds = this.worldBounds(playerX, playerY, playerZ, yaw).inflate(0.2);
     List<AxisAlignedBoundingBox> blockCollisions = world.getBlockCollisions(clothBounds);
 
@@ -242,7 +281,7 @@ final class ClothCapeSimulation {
       }
 
       Vector3f worldPosition = this.localToWorld(particle.x, particle.y, particle.z, playerX, playerY, playerZ, yaw);
-      boolean changed = this.projectOut(worldPosition, bodyBox);
+      boolean changed = false;
       for (AxisAlignedBoundingBox collision : blockCollisions) {
         changed |= this.projectOut(worldPosition, collision);
       }
@@ -314,10 +353,9 @@ final class ClothCapeSimulation {
   private Vector3f restPosition(int column, int row) {
     float horizontal = WIDTH / (COLUMNS - 1);
     float vertical = LENGTH / (ROWS - 1);
-    float rowProgress = row / (float)(ROWS - 1);
     float x = -WIDTH * 0.5F + horizontal * column;
     float y = -vertical * row;
-    float z = 0.025F + rowProgress * rowProgress * 0.055F;
+    float z = 0.03F;
     return new Vector3f(x, y, z);
   }
 
@@ -342,12 +380,12 @@ final class ClothCapeSimulation {
   }
 
   private Vector3f capeToPlayerLocal(float x, float y, float z) {
-    float translatedY = y + 1.0F;
+    float renderY = -y;
     float radians = (float)Math.toRadians(-12.0F);
     float sin = MathHelper.sin(radians);
     float cos = MathHelper.cos(radians);
-    float rotatedY = translatedY * cos - z * sin;
-    float rotatedZ = translatedY * sin + z * cos - 0.125F;
+    float rotatedY = renderY * cos - z * sin;
+    float rotatedZ = renderY * sin + z * cos - 0.125F;
     return new Vector3f(-x, rotatedY, -rotatedZ);
   }
 
@@ -357,9 +395,9 @@ final class ClothCapeSimulation {
     float radians = (float)Math.toRadians(12.0F);
     float sin = MathHelper.sin(radians);
     float cos = MathHelper.cos(radians);
-    float capeY = y * cos - unrotatedZ * sin - 1.0F;
+    float capeY = y * cos - unrotatedZ * sin;
     float capeZ = y * sin + unrotatedZ * cos;
-    return new Vector3f(unrotatedX, capeY, capeZ);
+    return new Vector3f(unrotatedX, -capeY, capeZ);
   }
 
   private float clampDisplacement(float value) {
