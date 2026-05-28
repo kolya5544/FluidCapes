@@ -23,7 +23,7 @@ final class ClothCapeSimulation {
   private static final int CONSTRAINT_ITERATIONS = 8;
   private static final float TELEPORT_DISTANCE_SQUARED = 16.0F;
   private static final float MAX_FRAME_DISPLACEMENT = 0.11F;
-  private static final float MAX_REST_OFFSET = 1.05F;
+  private static final float MAX_REST_OFFSET = 2.5F;
   private static final float RUNAWAY_DISTANCE_SQUARED = 9.0F;
   private static final float SELF_COLLISION_DISTANCE = 0.045F;
   private static final int SELF_COLLISION_ROW_GAP = 5;
@@ -68,13 +68,13 @@ final class ClothCapeSimulation {
     this.pinTopRow();
     int subSteps = Math.max(1, Math.min(3, MathHelper.ceil(elapsed / TIME_STEP)));
     float step = elapsed / subSteps;
+    float frameMotion = this.frameMotion(playerX, playerY, playerZ);
     for (int i = 0; i < subSteps; i++) {
       this.integrate(playerX, playerY, playerZ, yaw, step);
       for (int iteration = 0; iteration < CONSTRAINT_ITERATIONS; iteration++) {
         this.satisfyConstraints();
       }
 
-      this.stabilizeTailDirection();
       this.resolveSelfCollisions();
       this.resolvePlayerCollisions(player, partialTicks);
       this.resolveCollisions(playerX, playerY, playerZ, yaw);
@@ -86,6 +86,13 @@ final class ClothCapeSimulation {
     this.lastPlayerY = playerY;
     this.lastPlayerZ = playerZ;
     this.previousYaw = yaw;
+  }
+
+  private float frameMotion(double playerX, double playerY, double playerZ) {
+    float dx = (float)(playerX - this.lastPlayerX);
+    float dy = (float)(playerY - this.lastPlayerY);
+    float dz = (float)(playerZ - this.lastPlayerZ);
+    return (float)Math.sqrt(dx * dx + dy * dy + dz * dz);
   }
 
   private boolean needsReset(double playerX, double playerY, double playerZ, float yaw) {
@@ -252,29 +259,6 @@ final class ClothCapeSimulation {
           b.prevY = MathHelper.lerp(b.prevY, b.y, 0.25F);
           b.prevZ = MathHelper.lerp(b.prevZ, b.z, 0.25F);
         }
-      }
-    }
-  }
-
-  private void stabilizeTailDirection() {
-    int firstTailRow = Math.max(2, ROWS - 12);
-    for (int row = firstTailRow; row < ROWS; row++) {
-      float influence = (row - firstTailRow) / (float)(ROWS - firstTailRow - 1);
-      for (int column = 0; column < COLUMNS; column++) {
-        ClothParticle tail = this.particle(column, row);
-        ClothParticle parent = this.particle(column, row - 1);
-        ClothParticle grandParent = this.particle(column, row - 2);
-
-        float expectedX = parent.x + (parent.x - grandParent.x);
-        float expectedY = parent.y + (parent.y - grandParent.y);
-        float expectedZ = parent.z + (parent.z - grandParent.z);
-        float blend = 0.28F + influence * 0.34F;
-        tail.x = MathHelper.lerp(tail.x, expectedX, blend);
-        tail.y = MathHelper.lerp(tail.y, expectedY, blend * 0.75F);
-        tail.z = MathHelper.lerp(tail.z, expectedZ, blend);
-        tail.prevX = MathHelper.lerp(tail.prevX, tail.x, 0.16F);
-        tail.prevY = MathHelper.lerp(tail.prevY, tail.y, 0.12F);
-        tail.prevZ = MathHelper.lerp(tail.prevZ, tail.z, 0.16F);
       }
     }
   }
